@@ -12,6 +12,8 @@ namespace MiaCourt
         public const float RimRadius = .62f;
         public const float BallRadius = .20f;
         public const float ThreePointDistance = 6.6f;
+        public const float CornerThreeDistance = 5.75f;
+        public const float ArcLineWidth = .07f;
         public const int WinningScore = 21;
         public const float MatchSeconds = 210f;
         public const float PossessionSeconds = 18f;
@@ -26,7 +28,10 @@ namespace MiaCourt
         public static int ShotValue(Vector3 origin, Vector3 hoop)
         {
             origin.y = hoop.y = 0;
-            return Vector3.Distance(origin, hoop) >= ThreePointDistance ? 3 : 2;
+            // The stripe belongs to the two-point area, including its straight baseline corners.
+            float halfStripe = ArcLineWidth * .5f;
+            return Mathf.Abs(origin.z - hoop.z) > CornerThreeDistance + halfStripe ||
+                Vector3.Distance(origin, hoop) > ThreePointDistance + halfStripe ? 3 : 2;
         }
 
         public static Vector3 LaunchVelocity(Vector3 start, Vector3 end, float apex)

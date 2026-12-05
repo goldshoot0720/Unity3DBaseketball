@@ -13,11 +13,13 @@
 | 移動 | WASD / 方向鍵 |
 | 衝刺 | Shift |
 | 投籃 | 按住空白鍵開投籃條，掃到綠區放開 |
-| 抄截 | 靠近持球者後按 `E` 或空白鍵 |
+| 抄截／封蓋 | 靠近持球者按 `E` 或空白鍵抄截，對手收球或出手時可跳起封蓋 |
 | 視角 | `1` `2` `3` 或 `V` |
 | 暫停 | Esc |
 
-每場 3 分 30 秒，先達到 21 分者立即獲勝；時間到由得分較高者獲勝，平手加賽 30 秒。兩分球與三分球依距離判定。
+觸控裝置可用雙手操作。左手拖曳移動區，推到邊緣衝刺。右手按住投籃鍵瞄準，指針進入綠區時放開。對手持球時，同一顆鍵會切換為抄截或封蓋。
+
+每場 3 分 30 秒，先達到 21 分者立即獲勝。時間到由得分較高者獲勝，平手加賽 30 秒。兩分與三分依放球位置判定，弧頂和兩側底角都以場上白線為準，踩線算兩分。
 
 ## 賽制
 
@@ -44,9 +46,10 @@
 
 ## 建置
 
-Unity 6000.6.0f1、URP。編輯器選單：
+Unity 6000.6.2f1、URP。可從編輯器選單建置：
 
 - `Mia Court / Build Windows game` → `Builds/Windows/MiaBasketball.exe`
+- `Mia Court / Build macOS game` → `Builds/macOS/MiaBasketball.app`
 - `Mia Court / Build WebGL` → `Builds/WebGL`
 - `Mia Court / Build Android APK` → `Builds/Android/MiaBasketball.apk`
 

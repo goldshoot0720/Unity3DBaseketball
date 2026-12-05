@@ -166,28 +166,34 @@ namespace MiaCourt.Editor
             return asset;
         }
 
-        /// <summary>The single Windows build entry point: configure, validate, then produce the shipping player.</summary>
         [MenuItem("Mia Court/Build Windows game")]
-        public static void BuildWindows()
+        public static void BuildWindows() =>
+            BuildDesktop(BuildTarget.StandaloneWindows64, "Builds/Windows/MiaBasketball.exe", "build.txt");
+
+        [MenuItem("Mia Court/Build macOS game")]
+        public static void BuildMac() =>
+            BuildDesktop(BuildTarget.StandaloneOSX, "Builds/macOS/MiaBasketball.app", "macos-build.txt");
+
+        static void BuildDesktop(BuildTarget target, string output, string reportFile)
         {
             Configure();
             ValidateSettings();
             MiaCourtSetup.ValidateRules();
-            Directory.CreateDirectory("Builds/Windows");
+            Directory.CreateDirectory(Path.GetDirectoryName(output));
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },
-                locationPathName = "Builds/Windows/MiaBasketball.exe",
-                target = BuildTarget.StandaloneWindows64,
+                locationPathName = output,
+                target = target,
                 options = BuildOptions.None
             });
             string summary = "Result: " + report.summary.result + "\nErrors: " + report.summary.totalErrors +
                 "\nWarnings: " + report.summary.totalWarnings + "\nBytes: " + report.summary.totalSize +
                 "\nTime: " + report.summary.totalTime + "\n";
             Directory.CreateDirectory("Documentation/Validation");
-            File.WriteAllText("Documentation/Validation/build.txt", summary);
+            File.WriteAllText(Path.Combine("Documentation/Validation", reportFile), summary);
             if (report.summary.result != BuildResult.Succeeded)
-                throw new InvalidOperationException("Windows build failed. " + summary);
+                throw new InvalidOperationException(target + " build failed. " + summary);
             Debug.Log("MIA_BUILD_PASS " + summary);
         }
 

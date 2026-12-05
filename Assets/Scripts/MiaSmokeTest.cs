@@ -48,6 +48,11 @@ namespace MiaCourt
             game.SelectCharacter(0);
             game.SelectOpponent(1);
             Check(game.players[0].displayName=="喵白白" && game.players[1].displayName=="喵布布","default pairing restored");
+            game.SetCupMode(true);
+            game.CycleSelection(1);
+            Check(game.selectedCharacter == 1, "cup keyboard selection includes the previous opponent");
+            game.SelectCharacter(0);
+            game.SetCupMode(false);
             // Verify actual imported skeletons, not just that an action flag changes.
             for (int roster = 0; roster < MiaCourtAssets.CharacterCount; roster++)
             {
@@ -97,6 +102,25 @@ namespace MiaCourt
             Check(game.charging && game.holder == 0, "long range charge holds until three seconds");
             game.AdvanceCharge(.02f);
             Check(!game.charging && game.holder == -1 && game.ShotInFlight, "three second limit releases real shot");
+            game.TryDefense(0);
+            Check(game.players[0].reach == 0 && !game.players[0].IsBlocking, "shooter cannot block their own shot");
+            game.TryDefense(1);
+            Check(game.players[1].reach > 0 && game.players[1].IsBlocking, "opponent can contest a live shot");
+            game.GiveBall(0);
+            Vector3 hoop = BasketballRules.HoopFor(0);
+            foreach (int side in new[] { -1, 1 })
+            {
+                Vector3 corner = new Vector3(hoop.x, 0, side * BasketballRules.CornerThreeDistance);
+                Check(BasketballRules.ShotValue(corner, hoop) == 2, "corner stripe is a two: " + side);
+                game.players[0].transform.position = BasketballRules.ClampToCourt(corner + Vector3.forward * (side * .10f));
+                game.BeginCharge();
+                Check(game.HumanShotValue == 3 && game.ChargeWindow == BasketballRules.LongShotWindow, "playable corner three: " + side);
+                game.players[0].transform.position = corner;
+                Check(game.HumanShotValue == 2 && game.ChargeWindow == BasketballRules.LongShotWindow, "crossing the stripe changes the shot value, preserves the aim window");
+                game.TogglePause();
+                Check(!game.charging && !game.players[0].Gathering && game.holder == 0, "pausing a shot cancels the gather without losing possession");
+                game.TogglePause();
+            }
             game.GiveBall(0);
             game.players[0].transform.position = new Vector3(6.2f, 0, -1f);
             game.BeginCharge();

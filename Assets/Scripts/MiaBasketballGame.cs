@@ -55,6 +55,9 @@ namespace MiaCourt
         /// <summary>A match is over the moment either side gets there, whatever the clock says.</summary>
         public bool WinningScoreReached => scores[0] >= BasketballRules.WinningScore || scores[1] >= BasketballRules.WinningScore;
         public bool ShotInFlight => shotLive;
+        public bool OpponentShotInFlight => shotLive && lastShooter == 1;
+        public bool BetweenBaskets => scorePause > 0;
+        public int HumanShotValue => BasketballRules.ShotValue(players[0].transform.position, BasketballRules.HoopFor(0));
         public int BestScore => PlayerPrefs.GetInt("MiaCourt.BestScore", 0);
         public bool StealInRange
         {
@@ -62,7 +65,7 @@ namespace MiaCourt
             {
                 if (players == null || State != MatchState.Playing || countdown > 0 || scorePause > 0)
                     return false;
-                if (holder != 1 || pickupDelay > 0) return false;
+                if (holder != 1 || pickupDelay > 0 || players[0].actionCooldown > 0 || players[1].Gathering) return false;
                 return Vector3.Distance(players[0].transform.position, players[1].transform.position) < StealReach;
             }
         }
@@ -190,7 +193,7 @@ namespace MiaCourt
             for (int step = 0; step < count; step++)
             {
                 next = (next + delta % count + count) % count;
-                if (next != blocked) break;
+                if (cupMode || next != blocked) break;
             }
             SelectRosterSlot(next);
         }
@@ -287,6 +290,7 @@ namespace MiaCourt
             countdown = 3f;
             scorePause = 0;
             aiThink = 0;
+            aiDirection = Vector3.zero;
             foreach (CatPlayer p in players) { p.ResetMotion(); p.distanceTravelled = 0; }
             ResetPossession(0);
             ShowMessage("往右側籃框進攻", CourtBuilder.Mint, 3.5f);
@@ -299,8 +303,8 @@ namespace MiaCourt
             {
                 State = MatchState.Paused;
                 Time.timeScale = 0;
-                charging = false;
-                SetTrajectory(false);
+                CancelCharge();
+                hud.ResetTouch();
             }
             else if (State == MatchState.Paused)
             {
@@ -334,6 +338,7 @@ namespace MiaCourt
             players[1].transform.position = new Vector3(3.4f,0,.5f);
             foreach (CatPlayer p in players) p.ResetMotion();
             GiveBall(team);
+            hud.ResetTouch();
             scorePause = 0;
         }
 
@@ -365,7 +370,11 @@ namespace MiaCourt
                 UpdateMarkers();
                 return;
             }
-            if (Input.GetKeyDown(KeyCode.Escape)) TogglePause();
+            if (Input.GetKeyDown(KeyCode.Escape) && (State == MatchState.Playing || State == MatchState.Paused))
+            {
+                TogglePause();
+                return;
+            }
             if (State == MatchState.Result)
             {
                 if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.R)) ContinueAfterResult();
@@ -435,18 +444,24 @@ namespace MiaCourt
                       (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow) ? 1 : 0);
             float z = (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow) ? 1 : 0) -
                       (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow) ? 1 : 0);
-            players[0].Move(new Vector3(x,0,z)*(charging?.28f:1f),Input.GetKey(KeyCode.LeftShift),dt);
-            bool clickCourt = Input.GetMouseButtonDown(0) && !hud.PointerOverButton();
+            hud.ReadTouch(out Vector2 stick, out bool touchDown, out bool touchHeld);
+            Vector3 direction = new Vector3(x + stick.x, 0, z + stick.y);
+            bool sprint = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) || stick.sqrMagnitude > .80f;
+            players[0].Move(Vector3.ClampMagnitude(direction, 1) * (charging ? .28f : 1f), sprint, dt);
+            bool mouse = !Application.isMobilePlatform && Input.touchCount == 0;
+            bool actionDown = Input.GetKeyDown(KeyCode.Space) || touchDown ||
+                (mouse && Input.GetMouseButtonDown(0) && !hud.PointerOverButton());
             if (holder == 0)
             {
-                if (!charging && (Input.GetKeyDown(KeyCode.Space) || clickCourt)) BeginCharge();
+                if (!charging && actionDown) BeginCharge();
                 if (charging)
                 {
                     AdvanceCharge(dt);
-                    if (charging && !Input.GetKey(KeyCode.Space) && !Input.GetMouseButton(0)) ReleaseShot(0,charge);
+                    if (charging && !Input.GetKey(KeyCode.Space) && !touchHeld && !(mouse && Input.GetMouseButton(0)))
+                        ReleaseShot(0,charge);
                 }
             }
-            else if (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.E) || clickCourt) TryDefense(0);
+            else if (actionDown || Input.GetKeyDown(KeyCode.E)) TryDefense(0);
         }
 
         /// <summary>Opens the sweeping shot meter and locks in how long this spot is allowed to aim.</summary>
@@ -459,6 +474,13 @@ namespace MiaCourt
             chargeWindow = BasketballRules.ShotWindow(players[0].transform.position, BasketballRules.HoopFor(0));
             players[0].Gathering = true;
             players[0].FaceHoop();
+        }
+
+        public void CancelCharge()
+        {
+            charging = false;
+            players[0].Gathering = false;
+            SetTrajectory(false);
         }
 
         public void AdvanceCharge(float dt)
@@ -509,6 +531,8 @@ namespace MiaCourt
                 }
                 else
                 {
+                    if (shotLive && lastShooter == 0 && Vector3.Distance(ai.transform.position + Vector3.up * 2, ballBody.position) < 2f)
+                        TryDefense(1);
                     destination = ballBody.position + Vector3.ClampMagnitude(ballBody.linearVelocity*.15f,1.2f);
                     destination.y = 0;
                 }
@@ -533,7 +557,9 @@ namespace MiaCourt
         public void TryDefense(int team)
         {
             CatPlayer actor = players[team];
-            if (actor.actionCooldown > 0 || actor.reach > 0) return;
+            if (State != MatchState.Playing || countdown > 0 || scorePause > 0 || buzzerShot ||
+                actor.actionCooldown > 0 || actor.reach > 0 || holder == team) return;
+            if (holder < 0 && (!shotLive || lastShooter == team)) return;
             actor.reach = ReachSeconds;
             actor.actionCooldown = ReachSeconds + ReachRecovery;
             bool block = (holder < 0 && shotLive) || (holder == 1-team && players[1-team].Gathering);
@@ -565,7 +591,8 @@ namespace MiaCourt
                     ShowMessage(team == 0 ? "抄截成功！" : "球被搶走了，快回防！", team == 0 ? CourtBuilder.Mint : CourtBuilder.Coral,1.6f);
                     sound.Play(CourtSound.Steal);
                 }
-                else if (actor.IsBlocking && holder < 0 && shotLive && Vector3.Distance(actor.transform.position+Vector3.up*(2f+actor.jump),ballBody.position) < 1.6f)
+                else if (actor.IsBlocking && holder < 0 && shotLive && lastShooter != team &&
+                    Vector3.Distance(actor.transform.position+Vector3.up*(2f+actor.jump),ballBody.position) < 1.6f)
                 {
                     actor.reach = 0;
                     if (Random.value >= Tuning.BlockOdds(team == 0))
@@ -671,7 +698,7 @@ namespace MiaCourt
             ShowMessage(players[team].displayName + (points == 3 ? " · 三分命中！" : " · 得分！"),team==0?CourtBuilder.Mint:CourtBuilder.Coral,2.3f);
             sound.Play(CourtSound.Score);
             if (scores[team] >= BasketballRules.WinningScore)
-                ShowMessage(players[team].displayName + " 先馳 " + BasketballRules.WinningScore + " 分 · 比賽結束！",
+                ShowMessage(players[team].displayName + " 率先達到 " + BasketballRules.WinningScore + " 分！",
                     team == 0 ? CourtBuilder.Mint : CourtBuilder.Coral, 2.3f);
         }
 

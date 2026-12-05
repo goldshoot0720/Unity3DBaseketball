@@ -134,20 +134,16 @@ namespace MiaCourt
                 PaintRect(root, side * 9.45f, 0, 6.1f, 4.7f);
                 Ring("Free throw circle", root, new Vector3(side * 6.4f, .03f, 0), 1.8f, .065f, white.color, false);
                 var arc = new List<Vector3>();
+                float endAngle = Mathf.Asin(BasketballRules.CornerThreeDistance / BasketballRules.ThreePointDistance);
+                arc.Add(new Vector3(side * 12.45f, .031f, -BasketballRules.CornerThreeDistance));
                 for (int i = 0; i <= 96; i++)
                 {
-                    float angle = Mathf.Lerp(-Mathf.PI * .5f, Mathf.PI * .5f, i / 96f);
+                    float angle = Mathf.Lerp(-endAngle, endAngle, i / 96f);
                     arc.Add(new Vector3(side * (BasketballRules.HoopX - Mathf.Cos(angle) * BasketballRules.ThreePointDistance), .031f,
                         Mathf.Sin(angle) * BasketballRules.ThreePointDistance));
                 }
-                // End the arc at the sideline; corners remain inside the playable court.
-                arc.RemoveAll(p => Mathf.Abs(p.z) > 5.75f);
-                if (arc.Count > 0)
-                {
-                    arc.Insert(0, new Vector3(side * 12.45f, .031f, arc[0].z));
-                    arc.Add(new Vector3(side * 12.45f, .031f, arc[arc.Count - 1].z));
-                }
-                Line("Three point line", root, arc, .07f, white);
+                arc.Add(new Vector3(side * 12.45f, .031f, BasketballRules.CornerThreeDistance));
+                Line("Three point line", root, arc, BasketballRules.ArcLineWidth, white);
                 BuildHoop(root, side);
             }
             PaintRect(root, 0, 0, 25, 12.8f);

@@ -3,35 +3,48 @@ using UnityEngine;
 
 namespace MiaCourt
 {
-    /// <summary>
-    /// Keyboard and mouse controls over the sunset court. Everything is laid out on a 1280x720
-    /// canvas and scaled to the window. Each screen draws itself in full rather than sharing
-    /// layout code: repeating a few rectangles is cheaper than a layout that nobody can read.
-    /// </summary>
+    /// <summary>Match setup and courtside overlays, laid out inside the device's safe area.</summary>
     public sealed class CourtHUD : MonoBehaviour
     {
         public MiaBasketballGame game;
         readonly List<Rect> buttons = new List<Rect>();
 
-        // Palette. Paper on ink, with mint for you and coral for the computer throughout.
-        readonly Color paper = new Color(.96f, .94f, .85f);
-        readonly Color muted = new Color(.66f, .72f, .68f);
-        readonly Color ink = new Color(.045f, .09f, .085f, .94f);
-        readonly Color inkDeep = new Color(.02f, .05f, .045f, .97f);
-        readonly Color track = new Color(.20f, .27f, .25f);
-        readonly Color amber = new Color(1f, .78f, .30f);
-        readonly Color danger = new Color(1f, .36f, .30f);
+        readonly Color paper = new Color32(248, 244, 228, 255);
+        readonly Color muted = new Color32(187, 199, 186, 255);
+        readonly Color ink = new Color32(19, 39, 38, 248);
+        readonly Color inkDeep = new Color32(12, 29, 29, 252);
+        readonly Color track = new Color32(56, 75, 70, 255);
+        readonly Color wash = new Color32(220, 223, 208, 255);
+        readonly Color darkText = new Color32(23, 46, 43, 255);
+        readonly Color amber = new Color32(255, 193, 94, 255);
+        readonly Color danger = new Color32(255, 120, 95, 255);
         Color Mint => CourtBuilder.Mint;
         Color Coral => CourtBuilder.Coral;
 
         GUIStyle label, button;
-        Font font;
-        float scale = 1;
-        float width, height;
+        Font fallbackFont;
+        Texture2D ballMark;
+        float scale = 1, width, height;
+        Vector2 origin;
+        bool compact, showControls;
+
+        void Measure()
+        {
+            Rect safe = Screen.safeArea;
+            if (safe.width <= 0 || safe.height <= 0) safe = new Rect(0, 0, Screen.width, Screen.height);
+            compact = safe.width < safe.height * 1.15f;
+            scale = Mathf.Max(.01f, Mathf.Min(safe.width / (compact ? 600f : 1180f), safe.height / (compact ? 860f : 720f)));
+            origin = new Vector2(safe.x, Screen.height - safe.yMax);
+            width = safe.width / scale;
+            height = safe.height / scale;
+        }
+
+        Vector2 ToCanvas(Vector2 screen) => (new Vector2(screen.x, Screen.height - screen.y) - origin) / scale;
 
         public bool PointerOverButton()
         {
-            Vector2 point = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y) / scale;
+            Measure();
+            Vector2 point = ToCanvas(Input.mousePosition);
             foreach (Rect rect in buttons) if (rect.Contains(point)) return true;
             return false;
         }
@@ -41,274 +54,339 @@ namespace MiaCourt
             if (game == null || game.players == null) return;
             if (label == null)
             {
-                font = Resources.Load<Font>("NotoSansTC-Regular");
+                Font font = Resources.Load<Font>("NotoSansTC-Regular");
                 if (font == null)
-                    font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft JhengHei", "Noto Sans CJK TC", "Arial" }, 24);
-                label = new GUIStyle(GUI.skin.label) { font = font, wordWrap = true, clipping = TextClipping.Overflow };
-                button = new GUIStyle(GUI.skin.button) { font = font, fontSize = 20, alignment = TextAnchor.MiddleCenter };
-                button.normal.background = button.hover.background = button.active.background = Texture2D.whiteTexture;
-                button.normal.textColor = button.hover.textColor = button.active.textColor = new Color(.045f, .09f, .085f);
+                {
+                    fallbackFont = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft JhengHei", "PingFang TC", "Arial" }, 24);
+                    font = fallbackFont;
+                }
+                label = new GUIStyle { font = font, clipping = TextClipping.Clip };
+                button = new GUIStyle { font = font, fontSize = 18, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Clip };
+                ballMark = MakeBallMark();
             }
-            scale = Mathf.Min(Screen.width / 1280f, Screen.height / 720f);
-            width = Screen.width / scale;
-            height = Screen.height / scale;
+            touchSeen |= Input.touchCount > 0;
+            Measure();
             Matrix4x4 previous = GUI.matrix;
-            GUI.matrix = Matrix4x4.Scale(Vector3.one * scale);
+            GUI.matrix = Matrix4x4.TRS(origin, Quaternion.identity, new Vector3(scale, scale, 1));
             buttons.Clear();
             if (game.State == MatchState.Home) Home();
+            else if (game.State == MatchState.Result) Result();
             else
             {
                 Scoreboard();
                 if (game.State == MatchState.Paused) Pause();
-                else if (game.State == MatchState.Result) Result();
                 else Play();
             }
             GUI.matrix = previous;
         }
 
-        // ------------------------------------------------------------------ home
-
         void Home()
         {
-            // Tab switches between picking you and picking the opponent; keep it from moving
-            // IMGUI keyboard focus between buttons at the same time.
             if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Tab)
                 Event.current.Use();
 
-            const float px = 40, py = 24, pw = 530, ph = 672;
-            const float x = px + 32, w = pw - 64;
-            Fill(new Rect(px, py, pw, ph), ink);
-            Text(new Rect(x, py + 18, w, 52), "喵喵街頭籃球", 38, paper, FontStyle.Bold);
-            Text(new Rect(x, py + 74, w, 26), "台北夕陽球場 · 一對一街頭籃球", 17, muted);
+            float pw = compact ? Mathf.Min(width - 40, 560) : 486;
+            float px = compact ? (width - pw) / 2 : 28;
+            float py = compact ? height - 682 : (height - 664) / 2;
+            float x = px + 22, w = pw - 44;
+            Fill(new Rect(px, py, pw, 664), paper);
+            Fill(new Rect(px, py, pw, 100), inkDeep);
+            Fill(new Rect(px, py, 6, 100), amber);
+            Text(new Rect(x, py + 9, w, 27), "台北夕陽球場   /   一對一", 16, amber, FontStyle.Bold);
+            Text(new Rect(x - 2, py + 33, w, 61), "喵喵街頭籃球", 44, paper, FontStyle.Bold);
+            GUI.DrawTexture(new Rect(px + pw - 84, py + 19, 62, 62), ballMark);
 
-            int previousSize = button.fontSize;
-
-            // Mode
-            SectionLabel(new Rect(x, py + 114, w, 20), "賽制", "C 切換");
-            button.fontSize = 19;
-            float half = (w - 10) / 2;
-            if (Button(new Rect(x, py + 138, half, 46), "單場比賽", !game.cupMode)) game.SetCupMode(false);
-            if (Button(new Rect(x + half + 10, py + 138, half, 46), "連續比賽", game.cupMode)) game.SetCupMode(true);
-            Text(new Rect(x, py + 190, w, 24),
-                game.cupMode ? "八強抽籤單淘汰 · 八強 → 四強 → 冠軍賽／季軍賽 · 最多 3 場"
-                             : "你挑對手，一場定勝負",
-                15, paper);
-
-            // Difficulty
-            SectionLabel(new Rect(x, py + 226, w, 20), "難度", "N 切換");
-            button.fontSize = 18;
-            float third = (w - 20) / 3;
-            for (int level = 0; level < 3; level++)
+            if (compact && showControls)
             {
-                var pick = (CourtDifficulty)level;
-                Color accent = level == 0 ? Mint : level == 1 ? amber : danger;
-                if (Button(new Rect(x + level * (third + 10), py + 250, third, 44), DifficultyTuning.LabelFor(pick),
-                        game.difficulty == pick, accent))
-                    game.SetDifficulty(pick);
+                ControlsCard(px, py + 108, pw);
+                if (Button(new Rect(x, py + 578, w, 58), "返回賽前設定", true, amber)) showControls = false;
+                return;
+            }
+
+            PaperHeading(x, py + 112, w, "賽制", UseTouch ? "" : "C 切換");
+            float half = (w - 6) / 2;
+            if (Choice(new Rect(x, py + 142, half, 40), "單場比賽", !game.cupMode)) game.SetCupMode(false);
+            if (Choice(new Rect(x + half + 6, py + 142, half, 40), "連續比賽", game.cupMode)) game.SetCupMode(true);
+            Text(new Rect(x, py + 187, w, 23), game.cupMode ? "八人抽籤淘汰賽，最多出賽三場" : "從八位街頭球員中挑選你的對手", 15, darkText);
+
+            PaperHeading(x, py + 218, w, "難度", UseTouch ? "" : "N 切換");
+            float third = (w - 12) / 3;
+            for (int i = 0; i < 3; i++)
+            {
+                var level = (CourtDifficulty)i;
+                if (Choice(new Rect(x + i * (third + 6), py + 248, third, 40), DifficultyTuning.LabelFor(level), game.difficulty == level))
+                    game.SetDifficulty(level);
             }
             DifficultyTuning odds = game.Tuning;
-            float col = (w - 16) / 2;
-            StatBar(new Rect(x, py + 304, col, 24), "兩分命中", odds.playerTwo, Mint);
-            StatBar(new Rect(x + col + 16, py + 304, col, 24), "三分命中", odds.playerThree, Mint);
-            StatBar(new Rect(x, py + 332, col, 24), "抄截成功", odds.playerSteal, amber);
-            StatBar(new Rect(x + col + 16, py + 332, col, 24), "火鍋成功", odds.playerBlock, amber);
+            float cell = w / 4;
+            OddsCell(x, py + 299, cell, "空檔兩分", odds.playerTwo);
+            OddsCell(x + cell, py + 299, cell, "空檔三分", odds.playerThree);
+            OddsCell(x + cell * 2, py + 299, cell, "抄截", odds.playerSteal);
+            OddsCell(x + cell * 3, py + 299, cell, "封蓋", odds.playerBlock);
+            Fill(new Rect(x, py + 358, w, 1), wash);
 
-            // Characters
-            bool pickingCpu = game.pickingOpponent && !game.cupMode;
-            SectionLabel(new Rect(x, py + 372, w, 20), "角色", game.cupMode ? "" : "Tab 切換你／對手");
-            button.fontSize = 18;
+            bool cpu = !game.cupMode && game.pickingOpponent;
+            PaperHeading(x, py + 366, w, cpu ? "選擇對手" : "選擇球員", game.cupMode ? "其餘七位抽籤配對" : UseTouch ? "點選你或對手" : "Tab 切換選角位置");
             if (game.cupMode)
-            {
-                Button(new Rect(x, py + 396, w, 44), "你  ·  " + MiaCourtAssets.NameFor(game.selectedCharacter), true);
-            }
+                Text(new Rect(x, py + 397, w, 38), "你   /   " + MiaCourtAssets.NameFor(game.selectedCharacter), 22, darkText, FontStyle.Bold);
             else
             {
-                if (Button(new Rect(x, py + 396, half, 44), "你  ·  " + MiaCourtAssets.NameFor(game.selectedCharacter), !pickingCpu))
-                    game.pickingOpponent = false;
-                if (Button(new Rect(x + half + 10, py + 396, half, 44), "對手  ·  " + MiaCourtAssets.NameFor(game.selectedOpponent),
-                        pickingCpu, Coral))
-                    game.pickingOpponent = true;
+                if (Choice(new Rect(x, py + 398, half, 39), "你  ·  " + MiaCourtAssets.NameFor(game.selectedCharacter), !cpu)) game.pickingOpponent = false;
+                if (Choice(new Rect(x + half + 6, py + 398, half, 39), "對手  ·  " + MiaCourtAssets.NameFor(game.selectedOpponent), cpu)) game.pickingOpponent = true;
             }
-            string pickHint = game.cupMode ? "點角色選你，其餘七位抽籤決定對手"
-                : pickingCpu ? "現在點角色 → 設為對手" : "現在點角色 → 設為你";
-            Text(new Rect(x, py + 444, w, 22), pickHint, 15, pickingCpu ? Coral : Mint);
-
-            const int cols = 4;
-            const float gap = 6;
-            float bw = (w - gap * (cols - 1)) / cols;
-            const float bh = 40;
-            button.fontSize = 17;
+            float bw = (w - 18) / 4;
             for (int i = 0; i < MiaCourtAssets.CharacterCount; i++)
             {
-                var rect = new Rect(x + (i % cols) * (bw + gap), py + 472 + (i / cols) * (bh + 8), bw, bh);
                 bool you = i == game.selectedCharacter;
-                bool cpu = !game.cupMode && i == game.selectedOpponent;
-                if (Button(rect, MiaCourtAssets.NameFor(i), you || cpu, you ? Mint : Coral))
+                bool rival = !game.cupMode && i == game.selectedOpponent;
+                Rect rect = new Rect(x + (i % 4) * (bw + 6), py + 447 + (i / 4) * 46, bw, 40);
+                if (PaintButton(rect, MiaCourtAssets.NameFor(i), you ? Mint : rival ? Coral : wash, darkText, 17, you || rival))
                     game.SelectRosterSlot(i);
             }
 
-            button.fontSize = 22;
-            if (Button(new Rect(x, py + 574, w, 54), game.cupMode ? "開始連續比賽    Enter" : "開始比賽    Enter", true))
+            if (Button(new Rect(x, py + 548, w, 58), game.cupMode ? "抽籤開賽" : "開始對決", true, amber))
+            {
+                showControls = false;
                 game.StartSelected();
-            button.fontSize = previousSize;
-            Text(new Rect(x, py + 636, w, 24), "3 分 30 秒 · 先到 21 分獲勝 · 時間到比分高者勝 · 平手加賽 30 秒", 14, muted);
+            }
+            if (!UseTouch)
+                Text(new Rect(x + w - 75, py + 548, 60, 58), "Enter", 15, darkText, FontStyle.Bold, TextAnchor.MiddleRight);
+            Text(new Rect(x, py + 616, w, 30), "3 分 30 秒    /    搶 21 分    /    平手加賽 30 秒", 15, darkText, FontStyle.Normal, TextAnchor.MiddleCenter);
 
-            ControlsCard();
-            CornerButtons();
+            if (!compact)
+            {
+                float sx = px + pw + 28, sw = width - sx - 28;
+                if (showControls) ControlsCard(sx, height - 294, Mathf.Min(sw, 530));
+                else Matchup(sx, height - 169, Mathf.Min(sw, 608));
+            }
+            HomeTools();
         }
 
-        /// <summary>The full control list, kept off the setup panel so the choices stay readable.</summary>
-        void ControlsCard()
+        void PaperHeading(float x, float y, float w, string title, string key)
         {
-            float cw = 360, ch = 170;
-            float cx = width - cw - 32, cy = height - ch - 86;
-            Fill(new Rect(cx, cy, cw, ch), ink);
-            Text(new Rect(cx + 20, cy + 12, cw - 40, 22), "操作", 15, muted, FontStyle.Bold);
-            KeyRow(cx + 20, cy + 38, "WASD", "移動　　Shift 衝刺");
-            KeyRow(cx + 20, cy + 64, "空白鍵", "按住開投籃條，掃到綠區放開");
-            KeyRow(cx + 20, cy + 90, "E", "抄截／跳起蓋火鍋");
-            KeyRow(cx + 20, cy + 116, "V", "切換視角　　Esc 暫停");
-            Text(new Rect(cx + 20, cy + 142, cw - 40, 20), "三分線外 3 秒內出手 · 線內 1.5 秒", 14, amber);
+            Text(new Rect(x, y, w / 2, 29), title, 20, darkText, FontStyle.Bold);
+            Text(new Rect(x + w / 2, y, w / 2, 29), key, 14, darkText, FontStyle.Normal, TextAnchor.MiddleRight);
+        }
+
+        void OddsCell(float x, float y, float w, string title, float probability)
+        {
+            Text(new Rect(x, y, w, 22), title, 14, darkText);
+            Text(new Rect(x, y + 18, w, 39), Mathf.RoundToInt(probability * 100) + "%", 25, darkText, FontStyle.Bold);
+        }
+
+        void Matchup(float x, float y, float w)
+        {
+            Fill(new Rect(x, y, w, 78), ink);
+            Fill(new Rect(x, y, 5, 78), Mint);
+            Fill(new Rect(x + w - 5, y, 5, 78), Coral);
+            float side = w / 2 - 44;
+            Text(new Rect(x + 20, y + 6, side, 24), "玩家", 14, Mint, FontStyle.Bold);
+            Text(new Rect(x + 20, y + 28, side, 42), game.players[0].displayName, 28, paper, FontStyle.Bold);
+            Text(new Rect(x + side, y + 12, 88, 54), "VS", 24, muted, FontStyle.Bold, TextAnchor.MiddleCenter);
+            Text(new Rect(x + w - side - 20, y + 6, side, 24), game.cupMode ? "連續比賽" : "電腦", 14, Coral, FontStyle.Bold, TextAnchor.UpperRight);
+            Text(new Rect(x + w - side - 20, y + 28, side, 42), game.cupMode ? "待抽籤" : game.players[1].displayName, 28, paper, FontStyle.Bold, TextAnchor.UpperRight);
+        }
+
+        void HomeTools()
+        {
+            float y = compact ? 20 : height - 70;
+            float x = width - 410;
+            if (Button(new Rect(x, y, 146, 44), showControls ? "收起操作說明" : "操作說明")) showControls = !showControls;
+            if (Button(new Rect(x + 152, y, 108, 44), game.sound.Muted ? "音效 關" : "音效 開")) game.sound.ToggleMute();
+            if (Button(new Rect(x + 266, y, 116, 44), Screen.fullScreen ? "視窗模式" : "全螢幕")) Screen.fullScreen = !Screen.fullScreen;
+        }
+
+        void ControlsCard(float x, float y, float w)
+        {
+            Fill(new Rect(x, y, w, 201), inkDeep);
+            Text(new Rect(x + 18, y + 8, w - 36, 32), "操作說明", 22, amber, FontStyle.Bold);
+            if (UseTouch)
+            {
+                KeyRow(x + 18, y + 48, "移動區", "拖曳左側移動區，推到邊緣衝刺");
+                KeyRow(x + 18, y + 84, "投籃", "按住右側按鈕，指針進入綠區時放開");
+                KeyRow(x + 18, y + 120, "防守", "貼身時抄截，對手出手時封蓋");
+                KeyRow(x + 18, y + 156, "暫停", "點選右上角暫停比賽");
+                return;
+            }
+            KeyRow(x + 18, y + 48, "WASD", "移動　·　按住 Shift 衝刺");
+            KeyRow(x + 18, y + 84, "空白鍵", "按住瞄準，指針進入綠區時放開");
+            KeyRow(x + 18, y + 120, "E", "貼身抄截，對手出手時跳起封蓋");
+            KeyRow(x + 18, y + 156, "V / Esc", "切換視角／暫停比賽");
         }
 
         void KeyRow(float x, float y, string key, string meaning)
         {
-            Fill(new Rect(x, y + 1, 64, 22), track);
-            Text(new Rect(x, y, 64, 24), key, 14, paper, FontStyle.Bold, TextAnchor.MiddleCenter);
-            Text(new Rect(x + 76, y, 260, 24), meaning, 15, paper, FontStyle.Normal, TextAnchor.MiddleLeft);
+            Fill(new Rect(x, y, 74, 30), track);
+            Text(new Rect(x, y, 74, 30), key, 15, paper, FontStyle.Bold, TextAnchor.MiddleCenter);
+            Text(new Rect(x + 88, y, 360, 30), meaning, 17, paper, FontStyle.Normal, TextAnchor.MiddleLeft);
         }
-
-        // ------------------------------------------------------------------ scoreboard
 
         void Scoreboard()
         {
-            const float sw = 700;
-            float x = (width - sw) / 2;
-            Fill(new Rect(x, 20, sw, 104), ink);
-
-            // Possession: a lit dot beside whoever has the ball.
-            bool youHave = game.holder == 0, cpuHas = game.holder == 1;
-            Fill(new Rect(x + 20, 38, 10, 10), youHave ? Mint : track);
-            Text(new Rect(x + 38, 30, 210, 26), game.players[0].displayName + "  你", 18, Mint, FontStyle.Bold);
-            Text(new Rect(x + 38, 58, 160, 58), game.scores[0].ToString(), 44, paper, FontStyle.Bold);
-
-            Fill(new Rect(x + sw - 30, 38, 10, 10), cpuHas ? Coral : track);
-            Text(new Rect(x + sw - 250, 30, 212, 26), "電腦  " + game.players[1].displayName, 18, Coral, FontStyle.Bold, TextAnchor.UpperRight);
-            Text(new Rect(x + sw - 200, 58, 162, 58), game.scores[1].ToString(), 44, paper, FontStyle.Bold, TextAnchor.UpperRight);
-
-            // First to 21: how close each side is, as a thin bar under the score.
-            float race = 130;
-            Fill(new Rect(x + 38, 114, race, 4), track);
-            Fill(new Rect(x + 38, 114, race * Mathf.Clamp01(game.scores[0] / (float)BasketballRules.WinningScore), 4), Mint);
-            Fill(new Rect(x + sw - 38 - race, 114, race, 4), track);
-            float cpuRace = race * Mathf.Clamp01(game.scores[1] / (float)BasketballRules.WinningScore);
-            Fill(new Rect(x + sw - 38 - cpuRace, 114, cpuRace, 4), Coral);
-
+            float x = compact ? 16 : 24, y = 18;
+            const float sw = 346, labels = 238;
+            Fill(new Rect(x, y, sw, 101), inkDeep);
+            Fill(new Rect(x, y, sw, 24), track);
+            string round = game.InCup ? game.CupRoundName : "單場比賽";
+            Text(new Rect(x + 12, y, sw - 24, 24), round + "   /   " + game.DifficultyName + "   /   搶 " + BasketballRules.WinningScore + " 分", 14, paper, FontStyle.Bold, TextAnchor.MiddleLeft);
+            for (int team = 0; team < 2; team++)
+            {
+                float row = y + 25 + team * 38;
+                Color accent = team == 0 ? Mint : Coral;
+                Fill(new Rect(x, row, 5, 37), accent);
+                Text(new Rect(x + 13, row, 37, 37), team == 0 ? "你" : "電腦", 14, accent, FontStyle.Bold, TextAnchor.MiddleLeft);
+                Text(new Rect(x + 53, row, 111, 37), game.players[team].displayName, 20, paper, FontStyle.Bold, TextAnchor.MiddleLeft);
+                if (game.holder == team) Fill(new Rect(x + 168, row + 15, 7, 7), accent);
+                Text(new Rect(x + 177, row - 2, 48, 40), game.scores[team].ToString(), 29, paper, FontStyle.Bold, TextAnchor.MiddleRight);
+            }
+            Fill(new Rect(x + 12, y + 63, labels - 24, 1), track);
+            Fill(new Rect(x + labels, y + 25, 1, 76), track);
             int seconds = Mathf.CeilToInt(game.remaining);
-            Color clock = game.overtime ? amber : seconds <= 10 ? danger : paper;
-            Text(new Rect(x + 250, 26, 200, 50), (seconds / 60).ToString("0") + ":" + (seconds % 60).ToString("00"),
-                38, clock, FontStyle.Bold, TextAnchor.MiddleCenter);
-            string chip = (game.overtime ? "加賽" : game.InCup ? game.CupRoundName : "單場") + "  ·  " + game.DifficultyName
-                + "  ·  搶 " + BasketballRules.WinningScore;
-            Text(new Rect(x + 210, 78, 280, 24), chip, 15, muted, FontStyle.Normal, TextAnchor.MiddleCenter);
-
-            int previousSize = button.fontSize;
-            button.fontSize = 17;
-            if (game.State == MatchState.Playing && Button(new Rect(width - 148, 24, 116, 42), "暫停  Esc")) game.TogglePause();
-            button.fontSize = previousSize;
+            Color clock = seconds <= 10 ? danger : game.overtime ? amber : paper;
+            Text(new Rect(x + labels, y + 30, sw - labels, 22), game.overtime ? "延長賽" : "比賽時間", 14, muted, FontStyle.Normal, TextAnchor.MiddleCenter);
+            Text(new Rect(x + labels, y + 46, sw - labels, 48), (seconds / 60) + ":" + (seconds % 60).ToString("00"), 30, clock, FontStyle.Bold, TextAnchor.MiddleCenter);
+            if (game.State == MatchState.Playing && Button(new Rect(width - 128, y, 104, 44), "暫停")) game.TogglePause();
         }
-
-        // ------------------------------------------------------------------ play
 
         void Play()
         {
-            bool stealReady = game.StealInRange;
-
-            // Bottom left: what the keys do right now. It steps aside while the meter is up.
-            if (!game.charging)
+            bool touch = UseTouch;
+            if (!game.charging && !touch && game.countdown <= 0 && !game.BetweenBaskets)
             {
-                Fill(new Rect(32, height - 112, 470, 80), ink);
-                Text(new Rect(52, height - 102, 60, 22), SituationLabel(), 14, SituationColour(), FontStyle.Bold);
-                Text(new Rect(52, height - 80, 440, 48), PlayHint(), 16, paper);
+                float y = height - 86;
+                float w = compact ? width - 52 : 534;
+                Fill(new Rect(24, y, w, 62), ink);
+                Fill(new Rect(24, y, 4, 62), SituationColour());
+                Text(new Rect(40, y + 3, w - 32, 23), SituationLabel(), 14, SituationColour(), FontStyle.Bold);
+                Text(new Rect(40, y + 25, w - 32, 33), PlayHint(), 17, paper);
             }
-
             StatusCard();
-
-            // Centre banner: the latest message, or the steal prompt when nothing else is up.
-            if (game.messageTime > 0)
-                Banner(game.message, game.messageColor, Mathf.Clamp01(game.messageTime / .25f));
-            else if (stealReady)
-                Banner("靠近了！按 E 抄截", Mint, 1);
-
             if (game.countdown > 0)
             {
                 int n = Mathf.CeilToInt(game.countdown);
-                float pulse = 1f - (game.countdown - Mathf.Floor(game.countdown));
-                Text(new Rect((width - 300) / 2, height / 2 - 110, 300, 170), n.ToString(),
-                    Mathf.RoundToInt(96 + pulse * 30), paper, FontStyle.Bold, TextAnchor.MiddleCenter);
+                Text(new Rect((width - 230) / 2, height / 2 - 100, 230, 160), n.ToString(), 104, paper, FontStyle.Bold, TextAnchor.MiddleCenter);
             }
-
+            if (game.messageTime > 0) Banner(game.message, game.messageColor, Mathf.Clamp01(game.messageTime / .25f));
             if (game.charging) ShotMeter();
+            if (touch && game.countdown <= 0 && !game.BetweenBaskets) TouchPad();
             ScorePopup();
         }
 
         string SituationLabel()
         {
+            if (game.IsBuzzerShot) return "壓哨球";
             if (game.holder == 0) return "進攻";
             if (game.holder == 1) return "防守";
-            return "搶球";
+            return game.ShotInFlight ? "投籃中" : "籃板球";
         }
 
-        Color SituationColour()
-        {
-            if (game.holder == 0) return Mint;
-            if (game.holder == 1) return Coral;
-            return amber;
-        }
+        Color SituationColour() => game.holder == 0 ? Mint : game.holder == 1 ? Coral : amber;
 
         string PlayHint()
         {
+            if (game.IsBuzzerShot) return "時間到，等待這次出手的結果";
             if (game.holder == 0)
-                return game.charging ? "看投籃條，掃到綠區就放開空白鍵" : "按住空白鍵開投籃條 · WASD 移動 · Shift 衝刺";
+                return (game.HumanShotValue == 3 ? "三分距離" : "兩分距離") + "   ·   按住空白鍵瞄準，綠區放開";
             if (game.holder == 1)
-                return game.StealInRange ? "現在按 E 抄截！失手會有短暫硬直" : "貼近持球者再按 E 抄截 · 對方出手時按 E 跳起封蓋";
-            return "跑到球旁邊自動撿起 · 球在空中時按 E 封蓋";
+            {
+                if (game.players[1].Gathering) return "對手準備出手，按 E 跳起封蓋";
+                return game.StealInRange ? "已進入抄截範圍，按 E 出手" : "跟住持球者，貼身時按 E 抄截";
+            }
+            return game.OpponentShotInFlight ? "對手已出手，靠近籃球時按 E 封蓋" : "移動到落點，靠近籃球會自動撿起";
         }
 
-        /// <summary>Shot clock and stamina, bottom right.</summary>
         void StatusCard()
         {
-            const float cw = 260, ch = 112;
-            float cx = width - cw - 32, cy = height - ch - 32;
-            Fill(new Rect(cx, cy, cw, ch), ink);
-
+            const float cw = 214;
+            float x = width - cw - 24;
+            float y = UseTouch || compact ? 75 : height - 112;
+            Fill(new Rect(x, y, cw, 88), ink);
+            bool held = game.holder >= 0 && !game.BetweenBaskets;
             float shot = game.shotClock;
-            bool urgent = game.holder >= 0 && shot <= 5f;
-            Text(new Rect(cx + 18, cy + 10, 120, 22), "進攻時間", 14, muted);
-            Text(new Rect(cx + cw - 110, cy + 2, 92, 40), game.holder >= 0 ? Mathf.CeilToInt(shot).ToString() : "—",
-                32, urgent ? danger : paper, FontStyle.Bold, TextAnchor.UpperRight);
-            Fill(new Rect(cx + 18, cy + 44, cw - 36, 6), track);
-            Fill(new Rect(cx + 18, cy + 44, (cw - 36) * Mathf.Clamp01(shot / BasketballRules.PossessionSeconds), 6),
-                urgent ? danger : paper);
-
+            Color clock = held && shot <= 5f ? danger : amber;
+            Text(new Rect(x + 14, y + 7, 110, 28), "進攻時間", 15, muted);
+            Text(new Rect(x + 120, y + 2, 80, 34), held ? Mathf.CeilToInt(shot) + " 秒" : "—", 20, clock, FontStyle.Bold, TextAnchor.MiddleRight);
+            Fill(new Rect(x + 14, y + 36, cw - 28, 4), track);
+            if (held) Fill(new Rect(x + 14, y + 36, (cw - 28) * Mathf.Clamp01(shot / BasketballRules.PossessionSeconds), 4), clock);
             float stamina = game.players[0].stamina;
-            Text(new Rect(cx + 18, cy + 62, 120, 22), "體力", 14, muted);
-            Text(new Rect(cx + cw - 110, cy + 60, 92, 24), Mathf.RoundToInt(stamina * 100) + "%", 16,
-                stamina < .2f ? danger : paper, FontStyle.Bold, TextAnchor.UpperRight);
-            Fill(new Rect(cx + 18, cy + 88, cw - 36, 8), track);
-            Fill(new Rect(cx + 18, cy + 88, (cw - 36) * stamina, 8), stamina < .2f ? danger : Mint);
+            Text(new Rect(x + 14, y + 45, 100, 27), "體力", 15, muted);
+            Text(new Rect(x + 120, y + 44, 80, 28), Mathf.RoundToInt(stamina * 100) + "%", 17, paper, FontStyle.Bold, TextAnchor.MiddleRight);
+            Fill(new Rect(x + 14, y + 74, cw - 28, 4), track);
+            Fill(new Rect(x + 14, y + 74, (cw - 28) * stamina, 4), stamina < .2f ? danger : Mint);
         }
 
         void Banner(string text, Color colour, float alpha)
         {
-            const float bw = 620, bh = 56;
-            float bx = (width - bw) / 2, by = 142;
+            float bw = Mathf.Min(414, width - 44);
+            float bx = (width - bw) / 2, by = compact ? 178 : 26;
             Color back = ink; back.a *= alpha;
-            Fill(new Rect(bx, by, bw, bh), back);
-            Color stripe = colour; stripe.a = alpha;
-            Fill(new Rect(bx, by, 6, bh), stripe);
-            Color face = colour; face.a = alpha;
-            Text(new Rect(bx + 16, by + 6, bw - 32, 44), text, 26, face, FontStyle.Bold, TextAnchor.MiddleCenter);
+            Fill(new Rect(bx, by, bw, 42), back);
+            colour.a = alpha;
+            Fill(new Rect(bx, by, 4, 42), colour);
+            Text(new Rect(bx + 10, by, bw - 20, 42), text, 19, colour, FontStyle.Bold, TextAnchor.MiddleCenter);
+        }
+
+        public bool UseTouch => Application.isMobilePlatform || Input.touchCount > 0 || touchSeen;
+        bool touchSeen;
+        int moveFinger = -1, actionFinger = -1;
+        Vector2 stick;
+        Rect MovePad => new Rect(24, height - 172, 148, 148);
+        Rect ActionPad => new Rect(width - 192, height - 133, 168, 109);
+
+        // Track each finger from its own pad until release, even if it slides outside the pad.
+        public void ReadTouch(out Vector2 movement, out bool actionDown, out bool actionHeld)
+        {
+            Measure();
+            actionDown = actionHeld = false;
+            bool moving = false;
+            for (int i = 0; i < Input.touchCount; i++)
+            {
+                Touch touch = Input.GetTouch(i);
+                touchSeen = true;
+                Vector2 p = ToCanvas(touch.position);
+                if (touch.phase == TouchPhase.Began)
+                {
+                    if (moveFinger < 0 && MovePad.Contains(p)) moveFinger = touch.fingerId;
+                    else if (actionFinger < 0 && ActionPad.Contains(p))
+                    {
+                        actionFinger = touch.fingerId;
+                        actionDown = true;
+                    }
+                }
+                if (touch.phase == TouchPhase.Canceled && touch.fingerId == actionFinger) game.CancelCharge();
+                if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled) continue;
+                if (touch.fingerId == moveFinger)
+                {
+                    stick = Vector2.ClampMagnitude((p - MovePad.center) / 55f, 1);
+                    moving = true;
+                }
+                if (touch.fingerId == actionFinger) actionHeld = true;
+            }
+            if (!moving) { moveFinger = -1; stick = Vector2.zero; }
+            if (!actionHeld) actionFinger = -1;
+            movement = new Vector2(stick.x, -stick.y);
+        }
+
+        public void ResetTouch()
+        {
+            moveFinger = actionFinger = -1;
+            stick = Vector2.zero;
+        }
+
+        void TouchPad()
+        {
+            Rect pad = MovePad;
+            Fill(pad, ink);
+            Fill(new Rect(pad.center.x - 1, pad.y + 13, 2, pad.height - 26), track);
+            Fill(new Rect(pad.x + 13, pad.center.y - 1, pad.width - 26, 2), track);
+            Vector2 at = pad.center + stick * 47f;
+            Fill(new Rect(at.x - 22, at.y - 18, 44, 36), Mint);
+            Text(new Rect(at.x - 22, at.y - 18, 44, 36), stick.sqrMagnitude > .80f ? "衝刺" : "移動", 15, darkText, FontStyle.Bold, TextAnchor.MiddleCenter);
+            bool canAct = game.holder >= 0 || game.OpponentShotInFlight;
+            Fill(ActionPad, canAct ? (game.holder == 0 ? amber : Coral) : ink);
+            string action = game.holder == 0 ? (game.charging ? "放開出手" : "按住投籃") :
+                game.OpponentShotInFlight || game.players[1].Gathering ? "封蓋" : game.holder == 1 ? "抄截" : "等待籃板";
+            Text(ActionPad, action, 24, canAct ? darkText : muted, FontStyle.Bold, TextAnchor.MiddleCenter);
         }
 
         /// <summary>
@@ -319,15 +397,15 @@ namespace MiaCourt
         void ShotMeter()
         {
             const float mw = 560, mh = 170;
-            float mx = (width - mw) / 2, my = height - mh - 24;
+            float mx = (width - mw) / 2, my = height - mh - (compact && UseTouch ? 188 : 24);
             Fill(new Rect(mx, my, mw, mh), inkDeep);
 
-            bool longShot = game.ChargeWindow > BasketballRules.CloseShotWindow;
+            bool longShot = game.HumanShotValue == 3;
             float left = game.ChargeSecondsRemaining;
             float window = Mathf.Max(.01f, game.ChargeWindow);
             Color timeColour = left < .5f ? danger : left < 1f ? amber : paper;
 
-            Text(new Rect(mx + 24, my + 12, 300, 24), longShot ? "三分球 · 3 秒內出手" : "兩分球 · 1.5 秒內出手", 16,
+            Text(new Rect(mx + 24, my + 12, 300, 24), longShot ? "三分出手" : "兩分出手", 16,
                 longShot ? amber : muted, FontStyle.Bold);
             Text(new Rect(mx + 24, my + 36, 240, 44), left.ToString("0.0") + " 秒", 34, timeColour, FontStyle.Bold);
 
@@ -377,8 +455,9 @@ namespace MiaCourt
             Vector3 screen = game.courtCamera.WorldToScreenPoint(hoop);
             if (screen.z <= 0) return;
             float life = 1f - game.basketFlash / 1.6f;
-            float gx = Mathf.Clamp(screen.x / scale, 90, width - 90);
-            float gy = Mathf.Clamp((Screen.height - screen.y) / scale - life * 80f, 150, height - 150);
+            Vector2 point = ToCanvas(screen);
+            float gx = Mathf.Clamp(point.x, 90, width - 90);
+            float gy = Mathf.Clamp(point.y - life * 80f, 150, height - 150);
             Color colour = game.basketFlashTeam == 0 ? Mint : Coral;
             colour.a = Mathf.Clamp01(game.basketFlash / .5f);
             Color shadow = new Color(0, 0, 0, colour.a * .6f);
@@ -393,16 +472,17 @@ namespace MiaCourt
         void Pause()
         {
             Fill(new Rect(0, 0, width, height), new Color(0, 0, 0, .35f));
-            const float pw = 420, ph = 400;
-            float x = (width - pw) / 2, y = (height - ph) / 2 + 30;
+            const float pw = 450, ph = 396;
+            float x = (width - pw) / 2, y = (height - ph) / 2;
             Fill(new Rect(x, y, pw, ph), inkDeep);
-            Text(new Rect(x + 32, y + 24, pw - 64, 48), "比賽暫停", 34, paper, FontStyle.Bold);
+            Fill(new Rect(x, y, 6, 100), amber);
+            Text(new Rect(x + 32, y + 20, pw - 64, 52), "比賽暫停", 34, paper, FontStyle.Bold);
             Text(new Rect(x + 32, y + 76, pw - 64, 24),
                 (game.InCup ? game.CupRoundName : "單場比賽") + " · " + game.DifficultyName + " · " +
                 game.scores[0] + " : " + game.scores[1], 16, muted);
             int previousSize = button.fontSize;
             button.fontSize = 21;
-            if (Button(new Rect(x + 32, y + 120, pw - 64, 54), "繼續比賽    Esc", true)) game.TogglePause();
+            if (Button(new Rect(x + 32, y + 120, pw - 64, 54), UseTouch ? "繼續比賽" : "繼續比賽    Esc", true)) game.TogglePause();
             button.fontSize = 18;
             if (Button(new Rect(x + 32, y + 186, pw - 64, 46), game.sound.Muted ? "音效：關    M" : "音效：開    M"))
                 game.sound.ToggleMute();
@@ -410,7 +490,7 @@ namespace MiaCourt
                 game.ShowHome();
             button.fontSize = previousSize;
             Text(new Rect(x + 32, y + 304, pw - 64, 80),
-                "空白鍵：按住開投籃條，綠區放開\nE：抄截／蓋火鍋　V：切換視角\n三分線外 3 秒、線內 1.5 秒內出手", 15, paper);
+                UseTouch ? "左手移動，右手按住投籃、放開出手\n對手進攻時，右鍵可抄截或封蓋" : "空白鍵按住瞄準，綠區放開\nE 抄截／封蓋　·　V 切換視角\n三分線外 3 秒、線內 1.5 秒內出手", 15, muted);
         }
 
         // ------------------------------------------------------------------ result
@@ -419,25 +499,22 @@ namespace MiaCourt
         {
             if (game.InCup) { CupResult(); return; }
             Fill(new Rect(0, 0, width, height), new Color(0, 0, 0, .30f));
-            const float pw = 520, ph = 470;
-            float x = (width - pw) / 2, y = 150;
-            Fill(new Rect(x, y, pw, ph), inkDeep);
+            const float pw = 548, ph = 412;
+            float x = (width - pw) / 2, y = (height - ph) / 2;
+            Fill(new Rect(x, y, pw, ph), paper);
+            Fill(new Rect(x, y, pw, 166), inkDeep);
             bool won = game.scores[0] > game.scores[1];
-            Fill(new Rect(x, y, pw, 6), won ? Mint : Coral);
-            Text(new Rect(x + 32, y + 26, pw - 64, 56), won ? "你贏了！" : "輸了，再來一場", 40, won ? Mint : paper, FontStyle.Bold);
-            Text(new Rect(x + 32, y + 84, pw - 64, 24),
-                game.players[0].displayName + " 對 " + game.players[1].displayName + " · " + game.DifficultyName +
-                (game.overtime ? " · 加賽" : ""), 16, muted);
-            Text(new Rect(x + 32, y + 112, pw - 64, 70), game.scores[0] + "  :  " + game.scores[1], 54, paper, FontStyle.Bold);
+            Color accent = won ? Mint : Coral;
+            Fill(new Rect(x, y, 6, 166), accent);
+            Text(new Rect(x + 28, y + 16, pw - 56, 24), "單場賽果   /   " + game.DifficultyName + (game.overtime ? "   /   加賽" : ""), 16, muted, FontStyle.Bold);
+            Text(new Rect(x + 26, y + 43, pw - 52, 55), won ? "你贏了！" : "對手獲勝", 38, accent, FontStyle.Bold);
+            Text(new Rect(x + 28, y + 116, pw - 56, 35), game.players[0].displayName + "   對   " + game.players[1].displayName, 20, paper);
+            Text(new Rect(x + 266, y + 40, pw - 294, 72), game.scores[0] + " : " + game.scores[1], 48, paper, FontStyle.Bold, TextAnchor.MiddleRight);
 
-            MatchStats(x + 32, y + 196, pw - 64);
-
-            int previousSize = button.fontSize;
-            button.fontSize = 21;
-            if (Button(new Rect(x + 32, y + 330, pw - 64, 54), "再打一場    Enter", true)) game.ContinueAfterResult();
-            button.fontSize = 18;
-            if (Button(new Rect(x + 32, y + 396, pw - 64, 46), "回到主畫面")) game.ShowHome();
-            button.fontSize = previousSize;
+            MatchStats(x + 28, y + 189, pw - 56);
+            float bw = pw - 56;
+            if (Button(new Rect(x + 28, y + 329, bw * .60f - 4, 54), UseTouch ? "再打一場" : "再打一場    Enter", true)) game.ContinueAfterResult();
+            if (Button(new Rect(x + 32 + bw * .60f, y + 329, bw * .40f - 4, 54), "回到主畫面")) game.ShowHome();
         }
 
         /// <summary>Four numbers that say how the match went, plus the best score on record.</summary>
@@ -450,14 +527,14 @@ namespace MiaCourt
             StatCell(new Rect(x + (cell + 10), y, cell, 72), "命中率", rate);
             StatCell(new Rect(x + (cell + 10) * 2, y, cell, 72), "抄截", game.steals.ToString());
             StatCell(new Rect(x + (cell + 10) * 3, y, cell, 72), "火鍋", game.blocks.ToString());
-            Text(new Rect(x, y + 84, w, 24), "最高得分紀錄  " + game.BestScore, 15, muted);
+            Text(new Rect(x, y + 84, w, 24), "單場最高紀錄   " + game.BestScore + " 分", 16, darkText);
         }
 
         void StatCell(Rect rect, string name, string value)
         {
-            Fill(rect, track);
-            Text(new Rect(rect.x, rect.y + 6, rect.width, 22), name, 14, muted, FontStyle.Normal, TextAnchor.UpperCenter);
-            Text(new Rect(rect.x, rect.y + 28, rect.width, 38), value, 26, paper, FontStyle.Bold, TextAnchor.UpperCenter);
+            Fill(rect, wash);
+            Text(new Rect(rect.x, rect.y + 4, rect.width, 24), name, 15, darkText, FontStyle.Normal, TextAnchor.UpperCenter);
+            Text(new Rect(rect.x, rect.y + 28, rect.width, 38), value, 26, darkText, FontStyle.Bold, TextAnchor.UpperCenter);
         }
 
         // ------------------------------------------------------------------ cup
@@ -466,8 +543,9 @@ namespace MiaCourt
         {
             CupBracket cup = game.cup;
             Fill(new Rect(0, 0, width, height), new Color(0, 0, 0, .35f));
-            const float pw = 900, ph = 610;
-            float px = (width - pw) / 2, py = 70;
+            float pw = compact ? Mathf.Min(600, width - 32) : 900;
+            float ph = compact ? 662 : 610;
+            float px = (width - pw) / 2, py = (height - ph) / 2;
             Fill(new Rect(px, py, pw, ph), inkDeep);
             bool over = cup.round == CupRound.Over;
             bool good = over ? cup.PlayerPlace <= 3 : cup.PlayerAdvanced;
@@ -475,7 +553,7 @@ namespace MiaCourt
 
             string headline = over
                 ? (cup.PlayerPlace == 1 ? "冠軍！" : cup.PlayerPlace <= 3 ? CupBracket.PlaceName(cup.PlayerPlace) + "！" : CupBracket.PlaceName(cup.PlayerPlace))
-                : cup.LastRoundName + (cup.PlayerAdvanced ? " · 晉級！" : " · 淘汰");
+                : cup.LastRoundName + (cup.PlayerAdvanced ? " · 晉級！" : " · 轉戰季軍賽");
             Text(new Rect(px + 32, py + 20, pw - 64, 50), headline, 36, good ? Mint : paper, FontStyle.Bold);
             if (cup.LastPlayerTie != null)
             {
@@ -486,25 +564,39 @@ namespace MiaCourt
                     17, muted);
             }
 
-            DrawBracket(px + 32, py + 112, cup);
+            if (compact) DrawRoundList(px + 32, py + 108, pw - 64, cup);
+            else DrawBracket(px + 32, py + 112, cup);
 
-            int previousSize = button.fontSize;
-            float by = py + ph - 76;
-            if (over)
+            float by = py + ph - 76, w = pw - 64;
+            string next = over ? "重新抽籤" : cup.NextMatchName() + "  ·  對 " + MiaCourtAssets.NameFor(cup.PlayerTie().Other(cup.player));
+            if (Button(new Rect(px + 32, by, w * .65f - 4, 52), next, true)) game.ContinueAfterResult();
+            if (Button(new Rect(px + 36 + w * .65f, by, w * .35f - 4, 52), "回到主畫面")) game.ShowHome();
+        }
+
+        void DrawRoundList(float x, float y, float w, CupBracket cup)
+        {
+            foreach (CupTie tie in cup.quarters) { RoundRow(x, y, w, "八強", tie, cup.player); y += 48; }
+            foreach (CupTie tie in cup.semis) { RoundRow(x, y, w, "四強", tie, cup.player); y += 48; }
+            RoundRow(x, y, w, "冠軍賽", cup.final, cup.player);
+            RoundRow(x, y + 48, w, "季軍賽", cup.bronze, cup.player);
+            if (cup.round == CupRound.Over)
+                Text(new Rect(x, y + 112, w, 32), "冠軍   " + MiaCourtAssets.NameFor(cup.champion) + "     亞軍   " +
+                    MiaCourtAssets.NameFor(cup.runnerUp) + "     季軍   " + MiaCourtAssets.NameFor(cup.third), 16, amber);
+        }
+
+        void RoundRow(float x, float y, float w, string round, CupTie tie, int player)
+        {
+            Fill(new Rect(x, y, w, 42), track);
+            Text(new Rect(x + 10, y, 64, 42), round, 15, muted, FontStyle.Bold, TextAnchor.MiddleLeft);
+            if (tie == null)
             {
-                button.fontSize = 20;
-                if (Button(new Rect(px + 32, by, 400, 52), "再抽一次籤    Enter", true)) game.ContinueAfterResult();
+                Text(new Rect(x + 80, y, w - 100, 42), "等待前輪結果", 16, muted, FontStyle.Normal, TextAnchor.MiddleCenter);
+                return;
             }
-            else
-            {
-                CupTie next = cup.PlayerTie();
-                button.fontSize = 20;
-                string nextLabel = "打" + cup.NextMatchName() + "：對 " + MiaCourtAssets.NameFor(next.Other(cup.player)) + "    Enter";
-                if (Button(new Rect(px + 32, by, 480, 52), nextLabel, true)) game.ContinueAfterResult();
-            }
-            button.fontSize = 18;
-            if (Button(new Rect(px + pw - 32 - 240, by, 240, 52), "回到主畫面")) game.ShowHome();
-            button.fontSize = previousSize;
+            float mid = x + w * .56f;
+            Text(new Rect(x + 75, y, mid - x - 120, 42), MiaCourtAssets.NameFor(tie.left), 18, tie.left == player ? Mint : paper, FontStyle.Bold, TextAnchor.MiddleCenter);
+            Text(new Rect(mid - 48, y, 96, 42), tie.played ? tie.leftScore + " : " + tie.rightScore : "對", 18, amber, FontStyle.Bold, TextAnchor.MiddleCenter);
+            Text(new Rect(mid + 48, y, x + w - mid - 54, 42), MiaCourtAssets.NameFor(tie.right), 18, tie.right == player ? Mint : paper, FontStyle.Bold, TextAnchor.MiddleCenter);
         }
 
         /// <summary>
@@ -604,41 +696,24 @@ namespace MiaCourt
 
         // ------------------------------------------------------------------ shared pieces
 
-        void SectionLabel(Rect rect, string title, string key)
-        {
-            Text(new Rect(rect.x, rect.y, 120, rect.height), title, 14, muted, FontStyle.Bold);
-            if (!string.IsNullOrEmpty(key))
-                Text(new Rect(rect.x + rect.width - 200, rect.y, 200, rect.height), key, 13, muted, FontStyle.Normal, TextAnchor.UpperRight);
-        }
+        bool Choice(Rect rect, string text, bool selected) =>
+            PaintButton(rect, text, selected ? darkText : wash, selected ? paper : darkText, 18, selected);
 
-        void StatBar(Rect rect, string name, float value, Color fill)
-        {
-            Text(new Rect(rect.x, rect.y + 1, 72, rect.height), name, 14, muted);
-            float bx = rect.x + 72, bw = rect.width - 72 - 46;
-            Fill(new Rect(bx, rect.y + 9, bw, 7), track);
-            Fill(new Rect(bx, rect.y + 9, bw * Mathf.Clamp01(value), 7), fill);
-            Text(new Rect(rect.x + rect.width - 44, rect.y + 1, 44, rect.height), Mathf.RoundToInt(value * 100) + "%", 15, paper,
-                FontStyle.Bold, TextAnchor.UpperRight);
-        }
+        bool Button(Rect rect, string text, bool primary = false, Color accent = default) =>
+            PaintButton(rect, text, primary ? (accent.a > 0 ? accent : amber) : track,
+                primary ? darkText : paper, primary ? 22 : button.fontSize, primary);
 
-        void CornerButtons()
-        {
-            int previousSize = button.fontSize;
-            button.fontSize = 16;
-            if (Button(new Rect(width - 392, height - 72, 176, 44), game.sound.Muted ? "音效：關  M" : "音效：開  M"))
-                game.sound.ToggleMute();
-            if (Button(new Rect(width - 208, height - 72, 176, 44), Screen.fullScreen ? "離開全螢幕  F11" : "全螢幕  F11"))
-                Screen.fullScreen = !Screen.fullScreen;
-            button.fontSize = previousSize;
-        }
-
-        bool Button(Rect rect, string text, bool primary = false, Color accent = default)
+        bool PaintButton(Rect rect, string text, Color background, Color foreground, int size, bool bold)
         {
             buttons.Add(rect);
-            Color before = GUI.backgroundColor;
-            GUI.backgroundColor = primary ? (accent.a > 0 ? accent : Mint) : paper;
+            bool hover = rect.Contains(Event.current.mousePosition);
+            Fill(rect, hover ? Color.Lerp(background, foreground, .13f) : background);
+            int oldSize = button.fontSize;
+            button.fontSize = size;
+            button.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
+            button.normal.textColor = button.hover.textColor = button.active.textColor = button.focused.textColor = foreground;
             bool clicked = GUI.Button(rect, text, button);
-            GUI.backgroundColor = before;
+            button.fontSize = oldSize;
             return clicked;
         }
 
@@ -659,6 +734,32 @@ namespace MiaCourt
             GUI.color = before;
         }
 
-        void OnDestroy() { if (font != null) Destroy(font); }
+        Texture2D MakeBallMark()
+        {
+            const int size = 128;
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                Vector2 p = new Vector2(x + .5f - size / 2, y + .5f - size / 2) / 60f;
+                // Rotate the four seams together inside the circular outline.
+                Vector2 uv = new Vector2(.8f * p.x + .6f * p.y, -.6f * p.x + .8f * p.y);
+                float curve = .51f + .46f * uv.y * uv.y;
+                float seam = Mathf.Min(Mathf.Min(Mathf.Abs(uv.x), Mathf.Abs(uv.y)), Mathf.Abs(Mathf.Abs(uv.x) - curve));
+                Color color = Color.Lerp(inkDeep, amber, Mathf.Clamp01((seam - .028f) * 60));
+                color.a = Mathf.Clamp01((1 - p.magnitude) * 60);
+                pixels[y * size + x] = color;
+            }
+            var mark = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            mark.SetPixels32(pixels);
+            mark.Apply(false, true);
+            return mark;
+        }
+
+        void OnDestroy()
+        {
+            if (ballMark != null) Destroy(ballMark);
+            if (fallbackFont != null) Destroy(fallbackFont);
+        }
     }
 }
